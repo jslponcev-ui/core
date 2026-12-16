@@ -2611,6 +2611,8 @@ async def test_script_service_changed_entity_id(
         },
     )
 
+    assert hass.services.has_service(DOMAIN, "test")
+    assert hass.services.has_service(DOMAIN, "custom_entity_id")
     await hass.services.async_call(
         DOMAIN, ScriptService.TURN_ON, {TargetKey.ENTITY_ID: "script.custom_entity_id"}
     )
@@ -2627,6 +2629,9 @@ async def test_script_service_changed_entity_id(
         entry.entity_id, new_entity_id="script.custom_entity_id_2"
     )
     assert entry.entity_id == "script.custom_entity_id_2"
+    assert not hass.services.has_service(DOMAIN, "custom_entity_id")
+    assert hass.services.has_service(DOMAIN, "custom_entity_id_2")
+    assert hass.services.has_service(DOMAIN, "test")
 
     assert hass.states.get("script.custom_entity_id") is None
     assert hass.states.get("script.custom_entity_id_2").state == "on"
@@ -2645,6 +2650,44 @@ async def test_script_service_changed_entity_id(
 
     assert len(calls) == 4
     assert calls[2].data["entity_id"] == "script.custom_entity_id_2"
+
+    called.clear()
+    await hass.services.async_call(DOMAIN, "custom_entity_id_2", {"greeting": "world"})
+    await asyncio.wait_for(called.wait(), 1)
+    hass.bus.async_fire("go")
+    await hass.async_block_till_done()
+    assert len(calls) == 6
+    assert calls[4].data["entity_id"] == "script.custom_entity_id_2"
+
+
+async def test_script_alias_does_not_shadow_configured_services(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, calls: list[ServiceCall]
+) -> None:
+    """A renamed entity must not shadow another configured script or builtin."""
+    entry = entity_registry.async_get_or_create("script", "script", "first")
+    entity_registry.async_update_entity(
+        entry.entity_id, new_entity_id="script.renamed"
+    )
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "first": {"sequence": [{"action": "test.script", "data": {"id": 1}}]},
+                "renamed": {"sequence": [{"action": "test.script", "data": {"id": 2}}]},
+            }
+        },
+    )
+    await hass.services.async_call(DOMAIN, "first", blocking=True)
+    await hass.services.async_call(DOMAIN, "renamed", blocking=True)
+    assert [call.data["id"] for call in calls] == [1, 2]
+
+    entity_registry.async_update_entity("script.renamed", new_entity_id="script.reload")
+    await hass.async_block_till_done()
+    assert hass.services.has_service(DOMAIN, "first")
+    assert hass.services.has_service(DOMAIN, ScriptService.RELOAD)
+    await hass.services.async_call(DOMAIN, "renamed", blocking=True)
+    assert calls[-1].data["id"] == 2
 
 
 async def test_unavailable_script_changed_entity_id(

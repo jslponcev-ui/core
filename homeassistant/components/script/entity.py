@@ -29,6 +29,7 @@ from homeassistant.core import (
     ServiceResponse,
     SupportsResponse,
     callback,
+    split_entity_id,
 )
 from homeassistant.helpers.entity import ToggleEntity
 from homeassistant.helpers.issue_registry import (
@@ -57,6 +58,7 @@ from .const import (
     ENTITY_ID_FORMAT,
     EVENT_SCRIPT_STARTED,
     ScriptEntityStateAttribute,
+    ScriptService,
 )
 from .trace import trace_script
 
@@ -254,6 +256,8 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
 
         # The key of scripts are unique and cannot be changed from the UI after creating
         self._attr_unique_id = key
+        self._service_alias: str | None = None
+        self._reserved_service_names: set[str] | None = None
 
         self.entity_id = ENTITY_ID_FORMAT.format(key)
         self.script = Script(
@@ -451,32 +455,81 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
             return response or {}
         return None
 
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Restore last triggered on startup and register service."""
+    @callback
+    def _async_register_script_service(self, service_name: str) -> None:
+        """Register a script action with its existing schema and handler."""
         if TYPE_CHECKING:
-            assert self.unique_id is not None
             assert self.registry_entry is not None
 
-        unique_id = self.unique_id
         hass = self.hass
         # Cannot be moved: each script is also registered as its own action
         # pylint: disable-next=home-assistant-action-registered-outside-services-module
         hass.services.async_register(
             DOMAIN,
-            unique_id,
+            service_name,
             self._service_handler,
             schema=SCRIPT_SERVICE_SCHEMA,
             supports_response=SupportsResponse.OPTIONAL,
         )
+        async_set_service_schema(
+            hass,
+            DOMAIN,
+            service_name,
+            {
+                CONF_NAME: self.registry_entry.name or self.name,
+                CONF_DESCRIPTION: self.description,
+                CONF_FIELDS: self.fields,
+            },
+        )
 
-        # Register the service description
-        service_desc = {
-            CONF_NAME: self.registry_entry.name or self.name,
-            CONF_DESCRIPTION: self.description,
-            CONF_FIELDS: self.fields,
-        }
-        async_set_service_schema(hass, DOMAIN, unique_id, service_desc)
+    @callback
+    def async_suspend_service_alias(self) -> None:
+        """Remove the optional alias before changing the configured scripts."""
+        self._reserved_service_names = None
+        self._async_remove_service_alias()
+
+    @callback
+    def _async_remove_service_alias(self) -> None:
+        """Remove only the alias registered by this entity."""
+        if self._service_alias is not None:
+            self.hass.services.async_remove(DOMAIN, self._service_alias)
+            self._service_alias = None
+
+    @callback
+    def async_refresh_service_alias(self, reserved_names: set[str]) -> None:
+        """Expose the current entity ID if it cannot shadow another action."""
+        self._reserved_service_names = reserved_names
+        self._async_update_service_alias()
+
+    @callback
+    def _async_update_service_alias(self) -> None:
+        """Keep the configured key callable and maintain at most one alias."""
+        if self._reserved_service_names is None:
+            return
+        _, object_id = split_entity_id(self.entity_id)
+        if self._service_alias == object_id:
+            return
+        self._async_remove_service_alias()
+        if (
+            object_id in self._reserved_service_names
+            or object_id in ScriptService
+            or self.hass.services.has_service(DOMAIN, object_id)
+        ):
+            return
+        self._async_register_script_service(object_id)
+        self._service_alias = object_id
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Update the alias without stopping active runs or renaming the key."""
+        super().async_entity_id_changed(old_entity_id)
+        self._async_update_service_alias()
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore last triggered on startup and register the configured service."""
+        self._async_register_script_service(self._attr_unique_id)
 
         if (state := await self.async_get_last_state()) and (
             last_triggered := state.attributes.get(
@@ -488,5 +541,6 @@ class ScriptEntity(BaseScriptEntity, RestoreEntity):
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Stop script and remove service when it will be removed from HA."""
+        self.async_suspend_service_alias()
         self.hass.services.async_remove(DOMAIN, self._attr_unique_id)
         await self.script.async_unload()

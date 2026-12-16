@@ -128,6 +128,11 @@ async def async_process_config(
 
     script_configs = await _prepare_script_config(hass, config)
     scripts: list[BaseScriptEntity] = list(component.entities)
+    reserved_names = {script_config.key for script_config in script_configs}
+    # A newly configured script key must take precedence over an optional alias.
+    for script in scripts:
+        if isinstance(script, ScriptEntity):
+            script.async_suspend_service_alias()
 
     # Find scripts and configurations which have matches
     script_matches, config_matches = find_matches(scripts, script_configs)
@@ -156,3 +161,8 @@ async def async_process_config(
         ]
         entities = await _create_script_entities(hass, updated_script_configs)
         await component.async_add_entities(entities)
+
+    # Register aliases only after all configured keys have been registered.
+    for script in component.entities:
+        if isinstance(script, ScriptEntity):
+            script.async_refresh_service_alias(reserved_names)
