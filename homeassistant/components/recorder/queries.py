@@ -294,6 +294,20 @@ def find_states_to_purge(
     )
 
 
+def find_oldest_states_to_purge(
+    purge_before: float, max_bind_vars: int
+) -> StatementLambdaElement:
+    """Find the oldest states to purge using the timestamp index."""
+    return lambda_stmt(
+        lambda: (
+            select(States.state_id, States.attributes_id)
+            .filter(States.last_updated_ts < purge_before)
+            .order_by(States.last_updated_ts)
+            .limit(max_bind_vars)
+        )
+    )
+
+
 def find_oldest_state() -> StatementLambdaElement:
     """Find the last_updated_ts of the oldest state."""
     return lambda_stmt(

@@ -36,6 +36,7 @@ from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.purge import purge_old_data
 from homeassistant.components.recorder.queries import (
     delete_states_meta_rows,
+    find_oldest_states_to_purge,
     select_event_type_ids,
 )
 from homeassistant.components.recorder.services import (
@@ -81,6 +82,27 @@ def mock_use_sqlite(request: pytest.FixtureRequest) -> Generator[None]:
         else SupportedDialect.MYSQL,
     ):
         yield
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_find_oldest_states_to_purge(hass: HomeAssistant) -> None:
+    """Select the oldest eligible timestamps rather than insertion order."""
+    with session_scope(hass=hass) as session:
+        newer, oldest, middle, keep = [
+            States(state="on", last_updated_ts=timestamp)
+            for timestamp in (30.0, 10.0, 20.0, 40.0)
+        ]
+        session.add_all((newer, oldest, middle, keep))
+        session.flush()
+
+        rows = session.execute(find_oldest_states_to_purge(40.0, 2)).all()
+        assert [row.state_id for row in rows] == [oldest.state_id, middle.state_id]
+        rows = session.execute(find_oldest_states_to_purge(40.0, 10)).all()
+        assert [row.state_id for row in rows] == [
+            oldest.state_id,
+            middle.state_id,
+            newer.state_id,
+        ]
 
 
 async def test_purge_big_database(hass: HomeAssistant, recorder_mock: Recorder) -> None:
