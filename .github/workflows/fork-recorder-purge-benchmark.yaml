@@ -17,7 +17,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: synthetic-test-only
         options: >-
-          --health-cmd pg_isready
+          --health-cmd 'pg_isready -U postgres'
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -71,13 +71,13 @@ jobs:
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
           \echo 'B baseline 2'
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
-          DO $
+          DO $$
           BEGIN
             IF (SELECT count(*) FROM (SELECT state_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000) a) <> 4000
                OR (SELECT max(last_updated_ts) FROM (SELECT last_updated_ts FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000) a) <> 4000 THEN
               RAISE EXCEPTION 'Unexpected chronological selection';
             END IF;
-          END $;
+          END $$;
           \echo 'Scenario C: no matching rows'
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 0 LIMIT 4000;
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 0 ORDER BY last_updated_ts LIMIT 4000;
