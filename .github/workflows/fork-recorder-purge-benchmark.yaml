@@ -17,7 +17,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: synthetic-test-only
         options: >-
-          --health-cmd 'pg_isready -U postgres'
+          --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -79,6 +79,29 @@ jobs:
             END IF;
           END $$;
           \echo 'Scenario C: no matching rows'
+
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 0 LIMIT 4000;
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 0 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'Scenario D: purge near retention boundary after bulk removal; stale statistics'
+          TRUNCATE states RESTART IDENTITY;
+          INSERT INTO states(attributes_id, last_updated_ts, payload)
+          SELECT n % 1000, n, repeat('s', 120) FROM generate_series(1, 2000000) n;
+          ANALYZE states;
+          -- Retention deletes old history, while statistics can lag behind the deletion.
+          DELETE FROM states WHERE last_updated_ts <= 990000;
+          INSERT INTO states(attributes_id, last_updated_ts, payload)
+          SELECT n % 1000, 2000000+n, repeat('s', 120) FROM generate_series(1, 1000000) n;
+          SELECT reltuples, relpages FROM pg_class WHERE relname = 'states';
+          \echo 'D baseline 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
+          \echo 'D ordered 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'D ordered 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'D baseline 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
+          \echo 'D refreshed statistics'
+          ANALYZE states;
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
           SQL
