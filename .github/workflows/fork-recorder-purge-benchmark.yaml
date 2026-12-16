@@ -104,4 +104,43 @@ jobs:
           ANALYZE states;
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
           EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'Scenario E: non-correlated timestamps, historical backfill at physical tail'
+          TRUNCATE states RESTART IDENTITY;
+          -- Randomized timestamp order within each cohort models backfilled history.
+          INSERT INTO states(attributes_id, last_updated_ts, payload)
+          SELECT n % 1000,
+                 CASE WHEN n <= 1600000
+                      THEN 2000000 + ((n::bigint * 104729) % 1600000)
+                      ELSE ((n::bigint * 104729) % 400000) + 1 END,
+                 repeat('s', 120)
+          FROM generate_series(1, 2000000) n;
+          ANALYZE states;
+          SELECT correlation, n_distinct FROM pg_stats
+          WHERE tablename = 'states' AND attname = 'last_updated_ts';
+          SHOW random_page_cost;
+          SHOW seq_page_cost;
+          \echo 'E plans before execution'
+          EXPLAIN SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 LIMIT 4000;
+          EXPLAIN SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'E baseline 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 LIMIT 4000;
+          \echo 'E ordered 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'E ordered 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'E baseline 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 LIMIT 4000;
+          \echo 'E baseline 3'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 LIMIT 4000;
+          \echo 'E ordered 3'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 400001 ORDER BY last_updated_ts LIMIT 4000;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM states WHERE last_updated_ts < 400001) <> 400000
+               OR (SELECT count(*) FROM (SELECT state_id FROM states WHERE last_updated_ts < 400001 LIMIT 4000) b) <> 4000
+               OR (SELECT count(*) FROM (SELECT state_id FROM states WHERE last_updated_ts < 400001 ORDER BY last_updated_ts LIMIT 4000) a) <> 4000
+               OR (SELECT max(last_updated_ts) FROM (SELECT last_updated_ts FROM states WHERE last_updated_ts < 400001 ORDER BY last_updated_ts LIMIT 4000) a) <> 4000 THEN
+              RAISE EXCEPTION 'Unexpected backfill selection';
+            END IF;
+          END $$;
           SQL
