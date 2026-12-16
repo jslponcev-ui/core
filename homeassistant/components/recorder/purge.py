@@ -11,6 +11,7 @@ from sqlalchemy.orm.session import Session
 from homeassistant.helpers.recorder import session_scope
 from homeassistant.util.collection import chunked_or_all
 
+from .const import SupportedDialect
 from .db_schema import Events, States, StatesMeta
 from .models import DatabaseEngine
 from .queries import (
@@ -35,6 +36,7 @@ from .queries import (
     find_legacy_detached_states_and_attributes_to_purge,
     find_legacy_event_state_and_attributes_and_data_ids_to_purge,
     find_legacy_row,
+    find_oldest_states_to_purge,
     find_short_term_statistics_to_purge,
     find_states_to_purge,
     find_statistics_runs_to_purge,
@@ -198,7 +200,10 @@ def _purge_states_and_attributes_ids(
     max_bind_vars = instance.max_bind_vars
     for _ in range(states_batch_size):
         state_ids, attributes_ids = _select_state_attributes_ids_to_purge(
-            session, purge_before, max_bind_vars
+            session,
+            purge_before,
+            max_bind_vars,
+            oldest_first=instance.dialect_name == SupportedDialect.POSTGRESQL,
         )
         if not state_ids:
             has_remaining_state_ids_to_purge = False
@@ -250,13 +255,19 @@ def _purge_events_and_data_ids(
 
 
 def _select_state_attributes_ids_to_purge(
-    session: Session, purge_before: datetime, max_bind_vars: int
+    session: Session,
+    purge_before: datetime,
+    max_bind_vars: int,
+    *,
+    oldest_first: bool,
 ) -> tuple[set[int], set[int]]:
     """Return sets of state and attribute ids to purge."""
     state_ids = set()
     attributes_ids = set()
+    # With LIMIT alone PostgreSQL can choose a slow sequential scan.
+    query = find_oldest_states_to_purge if oldest_first else find_states_to_purge
     for state_id, attributes_id in session.execute(
-        find_states_to_purge(purge_before.timestamp(), max_bind_vars)
+        query(purge_before.timestamp(), max_bind_vars)
     ).all():
         state_ids.add(state_id)
         if attributes_id:
