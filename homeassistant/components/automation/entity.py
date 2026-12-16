@@ -583,9 +583,12 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
 
             try:
                 with trace_path("action"):
-                    return await self.action_script.async_run(
+                    result = await self.action_script.async_run(
                         variables, trigger_context, started_action
                     )
+                if result is not None:
+                    self._async_clear_available_service_issues()
+                return result
             except ServiceNotFound as err:
                 self._async_create_service_not_found_issue(
                     f"{err.domain}.{err.service}"
@@ -657,6 +660,25 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
             },
         )
         return issue_id
+
+    @callback
+    def _async_clear_available_service_issues(self) -> None:
+        """Clear repairs for services that are available again."""
+        issue_registry = ir.async_get(self.hass)
+        for (domain, issue_id), issue in list(issue_registry.issues.items()):
+            if (
+                domain != DOMAIN
+                or issue.translation_key != "service_not_found"
+                or issue.translation_placeholders is None
+                or issue.translation_placeholders["entity_id"] != self.entity_id
+                or issue.translation_placeholders["edit"] != self._edit_path
+            ):
+                continue
+            service_domain, service = issue.translation_placeholders["service"].split(
+                ".", 1
+            )
+            if self.hass.services.has_service(service_domain, service):
+                async_delete_issue(self.hass, DOMAIN, issue_id)
 
     @property
     def _edit_path(self) -> str:

@@ -2972,6 +2972,38 @@ async def test_automation_with_error_in_script(
     assert issues[0]["issue_id"] == "automation.hello_service_not_found_test.automation"
 
 
+async def test_automation_clears_recovered_service_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Clear a missing-service repair after a successful run, not unrelated repairs."""
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "id": "hello",
+                "alias": "Hello",
+                "trigger": {"platform": "event", "event_type": "test_event"},
+                "action": {"action": "test.automation"},
+            }
+        },
+    )
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    issue_id = "automation.hello_service_not_found_test.automation"
+    assert issue_registry.async_get_issue(automation.DOMAIN, issue_id) is not None
+
+    hass.services.async_register("test", "automation", lambda call: None)
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(automation.DOMAIN, issue_id) is None
+
+    hass.services.async_remove("test", "automation")
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(automation.DOMAIN, issue_id) is not None
+
+
 @pytest.mark.parametrize("ignored", [False, True])
 async def test_automation_changed_entity_id_moves_service_not_found_issue(
     hass: HomeAssistant,
