@@ -840,12 +840,12 @@ async def test_optimistic_state(
     service: str,
     expected_state: MediaPlayerState,
 ) -> None:
-    """Test the state is assumed when there is no state template."""
+    """Test optimistic updates without advertising an assumed state."""
     await setup_entity(
         hass, TEST_MEDIA_PLAYER, style, 1, {**ON_OFF_ACTIONS, **PLAYBACK_ACTIONS}
     )
     state = assert_state_and_attributes(hass, TEST_MEDIA_PLAYER, STATE_UNKNOWN)
-    assert state.attributes["assumed_state"] is True
+    assert "assumed_state" not in state.attributes
 
     await hass.services.async_call(
         media_player.DOMAIN,
@@ -854,7 +854,8 @@ async def test_optimistic_state(
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, service)
-    assert_state_and_attributes(hass, TEST_MEDIA_PLAYER, expected_state)
+    state = assert_state_and_attributes(hass, TEST_MEDIA_PLAYER, expected_state)
+    assert "assumed_state" not in state.attributes
 
 
 @pytest.mark.parametrize(
