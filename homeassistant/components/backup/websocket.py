@@ -306,6 +306,12 @@ async def handle_backup_start(
     try:
         await manager.async_pre_backup_actions()
     except Exception as err:  # noqa: BLE001
+        # Other platforms may already have acquired resources while preparing
+        # the backup. The Supervisor will not start a backup after this error.
+        try:
+            await manager.async_post_backup_actions()
+        except Exception:  # noqa: BLE001
+            LOGGER.exception("Error cleaning up after failed pre-backup actions")
         connection.send_error(msg["id"], "pre_backup_actions_failed", str(err))
         return
 

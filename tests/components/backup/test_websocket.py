@@ -949,12 +949,18 @@ async def test_backup_start_exception(
     client = await hass_ws_client(hass, hass_supervisor_access_token)
     await hass.async_block_till_done()
 
-    with patch(
-        "homeassistant.components.backup.manager.BackupManager.async_pre_backup_actions",
-        side_effect=exception,
+    with (
+        patch(
+            "homeassistant.components.backup.manager.BackupManager.async_pre_backup_actions",
+            side_effect=exception,
+        ),
+        patch(
+            "homeassistant.components.backup.manager.BackupManager.async_post_backup_actions"
+        ) as post_backup,
     ):
         await client.send_json_auto_id({"type": "backup/start"})
         assert await client.receive_json() == snapshot
+        post_backup.assert_awaited_once_with()
 
 
 async def test_agents_info(
@@ -4790,3 +4796,35 @@ async def test_can_decrypt_on_download_with_agent_error(
         }
     )
     assert await client.receive_json() == snapshot
+
+
+@pytest.mark.usefixtures("supervisor_client")
+async def test_backup_start_cleanup_error(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_access_token: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Preserve the original pre-backup failure if cleanup also fails."""
+    await setup_backup_integration(hass, with_hassio=True)
+    client = await hass_ws_client(hass, hass_supervisor_access_token)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.backup.manager.BackupManager.async_pre_backup_actions",
+            side_effect=HomeAssistantError("Preparation failed"),
+        ),
+        patch(
+            "homeassistant.components.backup.manager.BackupManager.async_post_backup_actions",
+            side_effect=HomeAssistantError("Cleanup failed"),
+        ) as post_backup,
+    ):
+        await client.send_json_auto_id({"type": "backup/start"})
+        response = await client.receive_json()
+
+    assert not response["success"]
+    assert response["error"]["code"] == "pre_backup_actions_failed"
+    assert response["error"]["message"] == "Preparation failed"
+    post_backup.assert_awaited_once_with()
+    assert "Error cleaning up after failed pre-backup actions" in caplog.text
