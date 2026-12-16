@@ -1,0 +1,77 @@
+name: Recorder purge benchmark (fork only)
+
+on:
+  push:
+    branches:
+      - validation/postgresql-purge-benchmark-179907
+
+permissions: {}
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:15.20
+        env:
+          POSTGRES_PASSWORD: synthetic-test-only
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Compare PostgreSQL plans for bounded purges
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          SELECT version();
+          CREATE TABLE states (
+            state_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            attributes_id bigint,
+            last_updated_ts double precision NOT NULL,
+            payload text
+          );
+          CREATE INDEX ix_states_last_updated_ts ON states(last_updated_ts);
+          \echo 'Scenario A: sparse eligible rows physically near the end'
+          INSERT INTO states(attributes_id, last_updated_ts, payload)
+          SELECT n % 1000, CASE WHEN n <= 1980000 THEN 2000000+n ELSE n-1980000 END,
+                 repeat('s', 120)
+          FROM generate_series(1, 2000000) n;
+          ANALYZE states;
+          \echo 'A baseline 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 50000 LIMIT 4000;
+          \echo 'A ordered 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 50000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'A ordered 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 50000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'A baseline 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 50000 LIMIT 4000;
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM (SELECT state_id FROM states WHERE last_updated_ts < 50000 LIMIT 4000) b) <> 4000
+               OR (SELECT count(*) FROM (SELECT state_id FROM states WHERE last_updated_ts < 50000 ORDER BY last_updated_ts LIMIT 4000) a) <> 4000
+               OR (SELECT max(last_updated_ts) FROM (SELECT last_updated_ts FROM states WHERE last_updated_ts < 50000 ORDER BY last_updated_ts LIMIT 4000) a) <> 4000 THEN
+              RAISE EXCEPTION 'Unexpected selection semantics';
+            END IF;
+          END $$;
+          \echo 'Scenario B: chronological insertion with many eligible rows'
+          TRUNCATE states RESTART IDENTITY;
+          INSERT INTO states(attributes_id, last_updated_ts, payload)
+          SELECT n % 1000, n, repeat('s', 120) FROM generate_series(1, 2000000) n;
+          ANALYZE states;
+          \echo 'B baseline 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
+          \echo 'B ordered 1'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'B ordered 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 ORDER BY last_updated_ts LIMIT 4000;
+          \echo 'B baseline 2'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 1000000 LIMIT 4000;
+          \echo 'Scenario C: no matching rows'
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 0 LIMIT 4000;
+          EXPLAIN (ANALYZE, BUFFERS) SELECT state_id, attributes_id FROM states WHERE last_updated_ts < 0 ORDER BY last_updated_ts LIMIT 4000;
+          SQL
