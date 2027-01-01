@@ -24,6 +24,8 @@ from . import GreenPlanetEnergyConfigEntry
 from .const import DOMAIN
 from .coordinator import GreenPlanetEnergyUpdateCoordinator
 
+PARALLEL_UPDATES = 0
+
 _LOGGER = logging.getLogger(__name__)
 
 
