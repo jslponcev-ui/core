@@ -21,6 +21,8 @@ from . import DVLAConfigEntry
 from .const import DOMAIN
 from .coordinator import DVLACoordinator
 
+PARALLEL_UPDATES = 0
+
 TAX_STATUS_OPTIONS = {
     "Not Taxed for on Road Use": "not_taxed_for_on_road_use",
     "SORN": "sorn",

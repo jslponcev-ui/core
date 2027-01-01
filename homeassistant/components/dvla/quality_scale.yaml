@@ -41,7 +41,7 @@ rules:
   entity-unavailable: todo
   integration-owner: done
   log-when-unavailable: todo
-  parallel-updates: todo
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: The DVLA Vehicle Enquiry Service uses an application API key and has no user reauthentication flow.
