@@ -44,6 +44,8 @@ from .const import (
 )
 from .coordinator import AwairConfigEntry, AwairDataUpdateCoordinator
 
+PARALLEL_UPDATES = 0
+
 DUST_ALIASES = [API_PM25, API_PM10]
 
 
