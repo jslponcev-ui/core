@@ -35,6 +35,8 @@ from .coordinator import (
 )
 from .helpers import get_attribute
 
+PARALLEL_UPDATES = 0
+
 ATTR_LAST_UPDATE = "last_update"
 
 
